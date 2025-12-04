@@ -1,0 +1,94 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <title>Create Server</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="brand">
+        <div class="logo">VSM</div>
+        <div>
+          <h2 style="margin:0">Create New Server</h2>
+          <div class="small">Fill the form and press Create</div>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn" onclick="location.href='index.html'">Back</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <form id="create-form" onsubmit="return onSubmit(event)">
+        <div class="form-row">
+          <input id="name" placeholder="Server name (eg. kali, ubuntu)" required />
+          <select id="os_type">
+            <option>Ubuntu</option>
+            <option>Debian</option>
+            <option>CentOS</option>
+          </select>
+        </div>
+
+        <div class="form-row">
+          <input id="cpu" type="number" min="1" max="8" placeholder="CPUs" value="2" required />
+          <input id="ram" type="number" min="512" max="32768" placeholder="RAM (MB)" value="2048" required />
+          <input id="storage" type="number" min="1024" max="200000" placeholder="Storage (MB)" value="20000" required />
+        </div>
+
+        <div class="form-row">
+          <select id="iso_select">
+            <option value="D:\\apps\\Linux ISO\\kali-linux-2025.2-installer-amd64.iso">kali-linux-2025.2-installer-amd64.iso</option>
+            <option value="D:\\apps\\Linux ISO\\ubuntu-24.04.3-desktop-amd64 (1).iso">ubuntu-24.04.3-desktop-amd64 (1).iso</option>
+          </select>
+          <input id="extra_user" placeholder="Create user (format: user:yes for sudo or user:no)" />
+        </div>
+
+        <div style="margin-top:10px">
+          <label class="small">Services to pre-register (won't auto-install unless you implement SSH install):</label><br/>
+          <label><input type="checkbox" name="services" value="nginx" /> Nginx</label>
+          <label><input type="checkbox" name="services" value="mysql" /> MySQL</label>
+          <label><input type="checkbox" name="services" value="docker" /> Docker</label>
+        </div>
+
+        <div style="margin-top:14px">
+          <button class="btn" type="submit">Create Virtual Server</button>
+          <button class="btn ghost" type="button" onclick="location.href='index.html'">Cancel</button>
+        </div>
+      </form>
+      <div id="status" style="margin-top:12px"></div>
+    </div>
+  </div>
+
+  <script src="js/app.js"></script>
+  <script>
+    async function onSubmit(e){
+      e.preventDefault();
+      const name = document.getElementById('name').value.trim();
+      const os_type = document.getElementById('os_type').value;
+      const cpu = parseInt(document.getElementById('cpu').value,10);
+      const ram_mb = parseInt(document.getElementById('ram').value,10);
+      const storage_mb = parseInt(document.getElementById('storage').value,10);
+      const iso_path = document.getElementById('iso_select').value;
+      const services = Array.from(document.querySelectorAll('input[name=services]:checked')).map(n=>n.value);
+      const extra_user = document.getElementById('extra_user').value.trim();
+      const users = extra_user ? [ { username: extra_user.split(':')[0], sudo: extra_user.split(':')[1] === 'yes' } ] : [];
+
+      document.getElementById('status').innerText = 'Creating VM... (this can take a minute)';
+      const resp = await fetch('/api/vms', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json'},
+        body: JSON.stringify({ name, os_type, cpu, ram_mb, storage_mb, iso_path, services, users })
+      });
+      const data = await resp.json();
+      if (resp.ok) {
+        document.getElementById('status').innerText='Created: ' + data.name;
+        setTimeout(()=> location.href='index.html', 1500);
+      } else {
+        document.getElementById('status').innerText='Error: ' + (data.error || JSON.stringify(data));
+      }
+    }
+  </script>
+</body>
+</html>

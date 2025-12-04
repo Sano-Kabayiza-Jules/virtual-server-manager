@@ -1,0 +1,111 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <title>VM Details</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="brand">
+        <div class="logo">VSM</div>
+        <div>
+          <h2 id="vm-name">VM Details</h2>
+          <div class="small" id="vm-sub"></div>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn" onclick="location.href='index.html'">Back</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div id="info"></div>
+      <div style="margin-top:10px">
+        <button class="btn" id="startBtn">Start</button>
+        <button class="btn" id="stopBtn">Stop</button>
+        <button class="btn" id="deleteBtn">Delete</button>
+      </div>
+      <h4>Services</h4>
+      <ul id="svc-list"></ul>
+
+      <h4>Users</h4>
+      <ul id="user-list"></ul>
+
+      <div style="margin-top:12px">
+        <input id="new-service" placeholder="service name (eg nginx)"/>
+        <button class="btn" onclick="installService()">Install</button>
+      </div>
+
+      <div style="margin-top:8px">
+        <input id="new-user" placeholder="username"/>
+        <label><input type="checkbox" id="new-user-sudo"/> sudo</label>
+        <button class="btn" onclick="createUser()">Create user</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/app.js"></script>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const id = params.get('id');
+    if(!id){ alert('Missing id'); location.href='index.html'; }
+    loadDetails(id);
+
+    async function loadDetails(id){
+      const r = await fetch('/api/vms/' + id);
+      const data = await r.json();
+      if (!r.ok){ alert(data.error); location.href='index.html'; return; }
+      const vm = data.vm;
+      document.getElementById('vm-name').innerText = vm.name;
+      document.getElementById('vm-sub').innerText = vm.os_type + ' • ' + vm.cpu + ' CPU • ' + vm.ram_mb + 'MB RAM';
+      document.getElementById('info').innerHTML =
+        `<div>UUID: ${vm.uuid || '-'} <br/> Status: <span class="${vm.status==='running'?'status-running':'status-stopped'}">${vm.status}</span></div>`;
+      const svcList = document.getElementById('svc-list'); svcList.innerHTML = '';
+      data.services.forEach(s=> {
+        const li = document.createElement('li');
+        li.innerText = `${s.service_name} — ${s.status}`;
+        svcList.appendChild(li);
+      });
+      const ulist = document.getElementById('user-list'); ulist.innerHTML = '';
+      data.users.forEach(u=> {
+        const li = document.createElement('li');
+        li.innerText = `${u.username} ${u.sudo ? '(sudo)' : ''}`;
+        ulist.appendChild(li);
+      });
+
+      document.getElementById('startBtn').onclick = async ()=> {
+        await fetch('/api/vms/' + id + '/start', { method:'POST' });
+        loadDetails(id);
+      };
+      document.getElementById('stopBtn').onclick = async ()=> {
+        await fetch('/api/vms/' + id + '/stop', { method:'POST' });
+        loadDetails(id);
+      };
+      document.getElementById('deleteBtn').onclick = async ()=> {
+        if (!confirm('Delete VM?')) return;
+        await fetch('/api/vms/' + id, { method:'DELETE' });
+        location.href='index.html';
+      };
+    }
+
+    async function installService(){
+      const s = document.getElementById('new-service').value.trim();
+      if(!s) return alert('enter service');
+      await fetch('/api/vms/' + id + '/install-service', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ service: s })
+      });
+      loadDetails(id);
+    }
+
+    async function createUser(){
+      const name = document.getElementById('new-user').value.trim();
+      const sudo = document.getElementById('new-user-sudo').checked;
+      if(!name) return alert('enter username');
+      await fetch('/api/vms/' + id + '/create-user', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ username:name, sudo })});
+      loadDetails(id);
+    }
+  </script>
+</body>
+</html>
