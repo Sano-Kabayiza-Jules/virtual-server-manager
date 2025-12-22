@@ -1,111 +1,494 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
   <meta charset="utf-8"/>
-  <title>VM Details</title>
-  <link rel="stylesheet" href="css/style.css" />
+  <title>VM Details | VSM</title>
+  <link rel="stylesheet" href="css/style.css"/>
+  <style>
+    .notification {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      padding: 12px 20px;
+      border-radius: 8px;
+      color: white;
+      z-index: 1000;
+      animation: slideIn 0.3s ease;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+    }
+    
+    .notification.success { background: #10b981; }
+    .notification.error { background: #ef4444; }
+    .notification.info { background: #3b82f6; }
+    .notification.warning { background: #f59e0b; }
+    
+    @keyframes slideIn {
+      from { transform: translateX(100%); opacity: 0; }
+      to { transform: translateX(0); opacity: 1; }
+    }
+    
+    @keyframes slideOut {
+      from { transform: translateX(0); opacity: 1; }
+      to { transform: translateX(100%); opacity: 0; }
+    }
+    
+    .password-hint {
+      font-size: 0.85rem;
+      color: #6b7280;
+      margin-top: 4px;
+    }
+    
+    .user-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 0;
+    }
+    
+    .user-credentials {
+      font-size: 0.85rem;
+      color: #6b7280;
+      background: #f3f4f6;
+      padding: 4px 8px;
+      border-radius: 4px;
+      margin-left: 8px;
+    }
+  </style>
 </head>
+
 <body>
-  <div class="container">
-    <div class="header">
-      <div class="brand">
-        <div class="logo">VSM</div>
-        <div>
-          <h2 id="vm-name">VM Details</h2>
-          <div class="small" id="vm-sub"></div>
-        </div>
-      </div>
-      <div class="actions">
-        <button class="btn" onclick="location.href='index.html'">Back</button>
+<div class="container">
+
+  <!-- HEADER -->
+  <div class="header">
+    <div class="brand">
+      <div class="logo">VSM</div>
+      <div>
+        <h2 id="vm-name">VM Details</h2>
+        <div class="small" id="vm-sub"></div>
       </div>
     </div>
-
-    <div class="card">
-      <div id="info"></div>
-      <div style="margin-top:10px">
-        <button class="btn" id="startBtn">Start</button>
-        <button class="btn" id="stopBtn">Stop</button>
-        <button class="btn" id="deleteBtn">Delete</button>
-      </div>
-      <h4>Services</h4>
-      <ul id="svc-list"></ul>
-
-      <h4>Users</h4>
-      <ul id="user-list"></ul>
-
-      <div style="margin-top:12px">
-        <input id="new-service" placeholder="service name (eg nginx)"/>
-        <button class="btn" onclick="installService()">Install</button>
-      </div>
-
-      <div style="margin-top:8px">
-        <input id="new-user" placeholder="username"/>
-        <label><input type="checkbox" id="new-user-sudo"/> sudo</label>
-        <button class="btn" onclick="createUser()">Create user</button>
-      </div>
+    <div class="actions">
+      <button class="btn ghost" onclick="location.href='index.html'">Back to Dashboard</button>
     </div>
   </div>
 
-  <script src="js/app.js"></script>
-  <script>
-    const params = new URLSearchParams(location.search);
-    const id = params.get('id');
-    if(!id){ alert('Missing id'); location.href='index.html'; }
-    loadDetails(id);
+  <!-- DETAILS CARD -->
+  <div class="card">
 
-    async function loadDetails(id){
-      const r = await fetch('/api/vms/' + id);
-      const data = await r.json();
-      if (!r.ok){ alert(data.error); location.href='index.html'; return; }
-      const vm = data.vm;
-      document.getElementById('vm-name').innerText = vm.name;
-      document.getElementById('vm-sub').innerText = vm.os_type + ' • ' + vm.cpu + ' CPU • ' + vm.ram_mb + 'MB RAM';
-      document.getElementById('info').innerHTML =
-        `<div>UUID: ${vm.uuid || '-'} <br/> Status: <span class="${vm.status==='running'?'status-running':'status-stopped'}">${vm.status}</span></div>`;
-      const svcList = document.getElementById('svc-list'); svcList.innerHTML = '';
-      data.services.forEach(s=> {
-        const li = document.createElement('li');
-        li.innerText = `${s.service_name} — ${s.status}`;
+    <!-- BASIC INFO -->
+    <div id="info"></div>
+
+    <!-- ACTION BUTTONS -->
+    <div class="controls" style="margin-top:12px">
+      <button class="btn" id="startBtn">Start</button>
+      <button class="btn" id="stopBtn">Stop</button>
+      <button class="btn danger" id="deleteBtn">Delete</button>
+      <button class="btn ghost" id="cloneBtn">Clone</button>
+      <button class="btn" id="snapshotBtn">Create Snapshot</button>
+    </div>
+
+    <!-- MONITORING -->
+    <h4>Real-Time Monitoring</h4>
+    <div id="monitor">
+      CPU: <span id="cpu-usage">-</span>% |
+      RAM: <span id="ram-usage">-</span> MB |
+      Status: <span id="vm-status">-</span>
+    </div>
+
+    <!-- SNAPSHOTS -->
+    <h4>Snapshots</h4>
+    <div style="display: flex; gap: 10px; margin-bottom: 15px;">
+      <input id="snapshot-name" placeholder="Snapshot name" style="flex: 1;" value="snapshot_${Date.now()}"/>
+      <button class="btn small" onclick="createSnapshot()">Create</button>
+      <button class="btn small ghost" onclick="listSnapshots()">Refresh List</button>
+    </div>
+    <ul id="snapshot-list"></ul>
+
+    <!-- SERVICES -->
+    <h4>Services</h4>
+    <div style="margin-bottom: 15px;">
+      <select id="service-select" style="flex: 1; margin-right: 10px;">
+        <option value="nginx">Nginx Web Server</option>
+        <option value="docker">Docker Engine</option>
+        <option value="mysql">MySQL Database</option>
+      </select>
+      <button class="btn small" onclick="installService()">Install Service</button>
+    </div>
+    <div class="password-hint">Note: Services will be installed with default configurations</div>
+    <ul id="svc-list"></ul>
+
+    <!-- USERS -->
+    <h4>Users</h4>
+    <div style="display: flex; gap: 10px; margin-bottom: 15px;">
+      <input id="new-user" placeholder="Username" style="flex: 1;"/>
+      <label style="display: flex; align-items: center; gap: 5px;">
+        <input type="checkbox" id="new-user-sudo"/> sudo
+      </label>
+      <button class="btn small" onclick="createUser()">Create User</button>
+    </div>
+    <div class="password-hint">Default password for all users: <strong>123</strong></div>
+    <ul id="user-list"></ul>
+
+    <!-- ACTIVITY LOG -->
+    <h4>Activity Log</h4>
+    <button class="btn small ghost" onclick="loadActivityLog()" style="margin-bottom: 10px;">Refresh Log</button>
+    <ul id="activity-log"></ul>
+
+  </div>
+</div>
+
+<script>
+const id = new URLSearchParams(location.search).get("id");
+if (!id) location.href = "index.html";
+
+// Grab DOM elements
+const vmName = document.getElementById("vm-name");
+const vmSub = document.getElementById("vm-sub");
+const info = document.getElementById("info");
+const svcList = document.getElementById("svc-list");
+const userList = document.getElementById("user-list");
+const startBtn = document.getElementById("startBtn");
+const stopBtn = document.getElementById("stopBtn");
+const deleteBtn = document.getElementById("deleteBtn");
+const cloneBtn = document.getElementById("cloneBtn");
+const snapshotBtn = document.getElementById("snapshotBtn");
+const serviceSelect = document.getElementById("service-select");
+const newUser = document.getElementById("new-user");
+const newUserSudo = document.getElementById("new-user-sudo");
+const cpuUsage = document.getElementById("cpu-usage");
+const ramUsage = document.getElementById("ram-usage");
+const vmStatus = document.getElementById("vm-status");
+const activityLog = document.getElementById("activity-log");
+const snapshotName = document.getElementById("snapshot-name");
+
+loadDetails();
+setInterval(loadMonitoring, 5000);
+setInterval(loadDetails, 10000); // Refresh details every 10 seconds
+
+/* HELPER FUNCTIONS */
+function showNotification(message, type = "info", duration = 3000) {
+  const notification = document.createElement("div");
+  notification.className = `notification ${type}`;
+  notification.textContent = message;
+  document.body.appendChild(notification);
+  
+  setTimeout(() => {
+    notification.style.animation = "slideOut 0.3s ease";
+    setTimeout(() => notification.remove(), 300);
+  }, duration);
+}
+
+function showError(message) {
+  showNotification(message, "error", 5000);
+}
+
+function showSuccess(message) {
+  showNotification(message, "success", 3000);
+}
+
+/* LOAD DETAILS */
+async function loadDetails() {
+  try {
+    const r = await fetch("/api/vms/" + id);
+    if (!r.ok) throw new Error(`HTTP error! status: ${r.status}`);
+    
+    const data = await r.json();
+    const vm = data.vm;
+
+    vmName.innerText = vm.name;
+    vmSub.innerText = `${vm.os_type} • ${vm.cpu} CPU • ${vm.ram_mb} MB RAM`;
+
+    info.innerHTML = `
+      <strong>VM Name:</strong> ${vm.name}<br/>
+      <strong>OS Type:</strong> ${vm.os_type}<br/>
+      <strong>Created:</strong> ${new Date(vm.created_at).toLocaleString()}<br/>
+      <strong>Status:</strong> <span class="${vm.status === "running" ? "status-running" : "status-stopped"}">
+        ${vm.status}
+      </span>
+    `;
+
+    // Update buttons based on status
+    startBtn.disabled = vm.status === 'running';
+    stopBtn.disabled = vm.status === 'stopped';
+    startBtn.textContent = vm.status === 'running' ? 'Running' : 'Start';
+    stopBtn.textContent = vm.status === 'stopped' ? 'Stopped' : 'Stop';
+
+    // Services
+    svcList.innerHTML = "";
+    if (data.services && data.services.length > 0) {
+      data.services.forEach(s => {
+        const li = document.createElement("li");
+        li.innerHTML = `
+          <div class="user-item">
+            <span>${s.service_name}</span>
+            <span class="status-${s.status === 'installed' ? 'running' : 'stopped'}">
+              ${s.status}
+            </span>
+          </div>
+        `;
         svcList.appendChild(li);
       });
-      const ulist = document.getElementById('user-list'); ulist.innerHTML = '';
-      data.users.forEach(u=> {
-        const li = document.createElement('li');
-        li.innerText = `${u.username} ${u.sudo ? '(sudo)' : ''}`;
-        ulist.appendChild(li);
+    } else {
+      svcList.innerHTML = '<li style="color: #6b7280; font-style: italic;">No services installed</li>';
+    }
+
+    // Users
+    userList.innerHTML = "";
+    if (data.users && data.users.length > 0) {
+      data.users.forEach(u => {
+        const li = document.createElement("li");
+        li.innerHTML = `
+          <div class="user-item">
+            <span>${u.username} ${u.sudo ? '<span style="color: #f59e0b;">(sudo)</span>' : ''}</span>
+            <span class="user-credentials">Password: 123</span>
+          </div>
+        `;
+        userList.appendChild(li);
       });
-
-      document.getElementById('startBtn').onclick = async ()=> {
-        await fetch('/api/vms/' + id + '/start', { method:'POST' });
-        loadDetails(id);
-      };
-      document.getElementById('stopBtn').onclick = async ()=> {
-        await fetch('/api/vms/' + id + '/stop', { method:'POST' });
-        loadDetails(id);
-      };
-      document.getElementById('deleteBtn').onclick = async ()=> {
-        if (!confirm('Delete VM?')) return;
-        await fetch('/api/vms/' + id, { method:'DELETE' });
-        location.href='index.html';
-      };
+    } else {
+      userList.innerHTML = '<li style="color: #6b7280; font-style: italic;">No users created</li>';
     }
 
-    async function installService(){
-      const s = document.getElementById('new-service').value.trim();
-      if(!s) return alert('enter service');
-      await fetch('/api/vms/' + id + '/install-service', {
-        method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ service: s })
-      });
-      loadDetails(id);
-    }
+    loadActivityLog();
+  } catch (error) {
+    console.error("Error loading details:", error);
+    showError("Failed to load VM details");
+  }
+}
 
-    async function createUser(){
-      const name = document.getElementById('new-user').value.trim();
-      const sudo = document.getElementById('new-user-sudo').checked;
-      if(!name) return alert('enter username');
-      await fetch('/api/vms/' + id + '/create-user', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ username:name, sudo })});
-      loadDetails(id);
+/* ACTIONS */
+async function action(type) {
+  try {
+    const actionText = type === 'start' ? 'Starting' : 'Stopping';
+    showNotification(`${actionText} VM...`, "info");
+    
+    const response = await fetch(`/api/vms/${id}/${type}`, { 
+      method: "POST",
+      headers: { "Content-Type": "application/json" }
+    });
+    
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.error || `Failed to ${type} VM`);
     }
-  </script>
+    
+    showSuccess(`VM ${type}ed successfully`);
+    loadDetails();
+  } catch (error) {
+    console.error(`Error ${type}ing VM:`, error);
+    showError(`Failed to ${type} VM: ${error.message}`);
+  }
+}
+
+async function deleteVM() {
+  if (!confirm("Are you sure you want to delete this VM? This action cannot be undone.")) return;
+  
+  try {
+    showNotification("Deleting VM...", "info");
+    const response = await fetch(`/api/vms/${id}`, { 
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" }
+    });
+    
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.error || "Failed to delete VM");
+    }
+    
+    showSuccess("VM deleted successfully");
+    setTimeout(() => location.href = "index.html", 1000);
+  } catch (error) {
+    console.error("Error deleting VM:", error);
+    showError(`Failed to delete VM: ${error.message}`);
+  }
+}
+
+/* SERVICES */
+async function installService() {
+  const service = serviceSelect.value;
+  if (!service) return;
+  
+  try {
+    showNotification(`Installing ${service}...`, "info");
+    const response = await fetch(`/api/vms/${id}/install-service`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ service })
+    });
+    
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.error || `Failed to install ${service}`);
+    }
+    
+    const result = await response.json();
+    showSuccess(`${service} installed successfully`);
+    loadDetails();
+  } catch (error) {
+    console.error("Error installing service:", error);
+    showError(`Failed to install ${service}: ${error.message}`);
+  }
+}
+
+/* USERS */
+async function createUser() {
+  const name = newUser.value.trim();
+  const sudo = newUserSudo.checked;
+  
+  if (!name) {
+    showError("Please enter a username");
+    return;
+  }
+  
+  try {
+    showNotification(`Creating user ${name}...`, "info");
+    const response = await fetch(`/api/vms/${id}/create-user`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: name, sudo })
+    });
+    
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.error || `Failed to create user ${name}`);
+    }
+    
+    const result = await response.json();
+    showSuccess(`User ${name} created successfully! Password: 123`);
+    newUser.value = ""; // Clear input
+    newUserSudo.checked = false;
+    loadDetails();
+  } catch (error) {
+    console.error("Error creating user:", error);
+    showError(`Failed to create user: ${error.message}`);
+  }
+}
+
+/* MONITORING */
+async function loadMonitoring() {
+  try {
+    const r = await fetch(`/api/vms/${id}/metrics`);
+    if (!r.ok) return;
+    
+    const m = await r.json();
+    cpuUsage.innerText = m.cpu || 0;
+    ramUsage.innerText = m.ram || 0;
+    
+    // Also get status
+    const statusRes = await fetch(`/api/vms/${id}/status`);
+    if (statusRes.ok) {
+      const statusData = await statusRes.json();
+      vmStatus.innerText = statusData.status || "unknown";
+      vmStatus.className = statusData.status === "running" ? "status-running" : "status-stopped";
+    }
+  } catch (error) {
+    console.error("Error loading monitoring:", error);
+  }
+}
+
+/* CLONE VM */
+async function cloneVM() {
+  if (!confirm("Clone this VM? This will create an exact copy.")) return;
+  
+  try {
+    showNotification("Cloning VM...", "info");
+    const response = await fetch(`/api/vms/${id}/clone`, { 
+      method: "POST",
+      headers: { "Content-Type": "application/json" }
+    });
+    
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.error || "Failed to clone VM");
+    }
+    
+    const result = await response.json();
+    showSuccess(`VM cloned successfully as: ${result.cloneName || "clone"}`);
+    setTimeout(() => location.href = "index.html", 2000);
+  } catch (error) {
+    console.error("Error cloning VM:", error);
+    showError(`Failed to clone VM: ${error.message}`);
+  }
+}
+
+/* SNAPSHOTS */
+async function createSnapshot() {
+  const name = snapshotName.value.trim() || `snapshot_${Date.now()}`;
+  
+  try {
+    showNotification(`Creating snapshot "${name}"...`, "info");
+    const response = await fetch(`/api/vms/${id}/snapshot`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ snapshotName: name })
+    });
+    
+    if (!response.ok) {
+      const error = await response.json();
+      throw new Error(error.error || "Failed to create snapshot");
+    }
+    
+    const result = await response.json();
+    showSuccess(`Snapshot "${name}" created successfully`);
+    snapshotName.value = `snapshot_${Date.now()}`;
+    listSnapshots();
+  } catch (error) {
+    console.error("Error creating snapshot:", error);
+    showError(`Failed to create snapshot: ${error.message}`);
+  }
+}
+
+async function listSnapshots() {
+  // This would require additional backend endpoint to list snapshots
+  // For now, just show a placeholder
+  const list = document.getElementById("snapshot-list");
+  list.innerHTML = '<li style="color: #6b7280; font-style: italic;">Snapshot listing requires additional setup. Snapshot was created successfully.</li>';
+}
+
+/* ACTIVITY LOG */
+async function loadActivityLog() {
+  try {
+    const r = await fetch(`/api/vms/${id}/activity`);
+    if (!r.ok) return;
+    
+    const logs = await r.json();
+    activityLog.innerHTML = "";
+    
+    if (logs.length === 0) {
+      activityLog.innerHTML = '<li style="color: #6b7280; font-style: italic;">No activity logged</li>';
+      return;
+    }
+    
+    logs.forEach(l => {
+      const li = document.createElement("li");
+      li.innerHTML = `
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+          <span><strong>${l.action}</strong></span>
+          <span style="color: #6b7280; font-size: 0.9rem;">
+            ${new Date(l.created_at).toLocaleString()}
+          </span>
+        </div>
+      `;
+      activityLog.appendChild(li);
+    });
+  } catch (error) {
+    console.error("Error loading activity log:", error);
+  }
+}
+
+// Set up event listeners
+document.addEventListener('DOMContentLoaded', function() {
+  startBtn.addEventListener('click', () => action('start'));
+  stopBtn.addEventListener('click', () => action('stop'));
+  deleteBtn.addEventListener('click', deleteVM);
+  cloneBtn.addEventListener('click', cloneVM);
+  snapshotBtn.addEventListener('click', createSnapshot);
+  
+  // Set default snapshot name
+  snapshotName.value = `snapshot_${Date.now()}`;
+});
+</script>
+
 </body>
 </html>

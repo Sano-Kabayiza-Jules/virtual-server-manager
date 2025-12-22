@@ -1,40 +1,171 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
   <meta charset="utf-8"/>
-  <title>Virtual Server Manager - Dashboard</title>
-  <link rel="stylesheet" href="css/style.css" />
+  <title>Virtual Server Manager | Dashboard</title>
+  <link rel="stylesheet" href="css/style.css"/>
+  <style>
+    .clone-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      background: #f3e8ff;
+      color: #7c3aed;
+      border-radius: 6px;
+      font-size: 0.85rem;
+      margin-left: 8px;
+    }
+    
+    .clone-status::before {
+      content: "↻";
+      font-size: 0.9rem;
+    }
+    
+    .actions-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+    }
+    
+    .refresh-btn {
+      background: #10b981;
+    }
+    
+    .refresh-btn:hover {
+      background: #059669;
+    }
+  </style>
 </head>
+
 <body>
-  <div class="container">
-    <div class="header">
-      <div class="brand">
-        <div class="logo">VSM</div>
-        <div>
-          <h2 style="margin:0">Virtual Server Manager</h2>
-          <div class="small">Manage VirtualBox VMs from your browser</div>
-        </div>
-      </div>
-      <div class="actions">
-        <button class="btn" onclick="location.href='create.html'">Create New Server</button>
+<div class="container">
+
+  <!-- HEADER -->
+  <div class="header">
+    <div class="brand">
+      <div class="logo">Jules VSM</div>
+      <div>
+        <h2>Virtual Server Manager</h2>
+        <div class="small">Manage VirtualBox servers from the browser</div>
       </div>
     </div>
-
-    <div class="card">
-      <h3 style="margin-top:0">Your Servers</h3>
-      <table class="table" id="vm-table">
-        <thead>
-          <tr><th>Name</th><th>OS</th><th>CPU</th><th>RAM (MB)</th><th>Storage (MB)</th><th>Status</th><th>Created</th><th>Actions</th></tr>
-        </thead>
-        <tbody></tbody>
-      </table>
+    <div class="actions">
+      <button class="btn" onclick="location.href='create.html'">
+        + Create New Server
+      </button>
     </div>
   </div>
 
-  <script src="js/app.js"></script>
-  <script>
+  <!-- SERVER LIST -->
+  <div class="card">
+    <div class="actions-header">
+      <h3>Your Virtual Servers</h3>
+      <button class="btn small refresh-btn" id="refreshBtn">
+        ↻ Refresh
+      </button>
+    </div>
+
+    <table class="table" id="vm-table">
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>OS</th>
+          <th>CPU</th>
+          <th>RAM</th>
+          <th>Storage</th>
+          <th>Status</th>
+          <th>Created</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+    
+    <div id="loading" style="text-align: center; padding: 20px; display: none;">
+      <div style="display: inline-block; width: 24px; height: 24px; border: 3px solid #e2e8f0; border-top-color: #2b6cb0; border-radius: 50%; animation: spin 1s linear infinite;"></div>
+      <div style="margin-top: 10px; color: #64748b;">Loading VMs...</div>
+    </div>
+    
+    <div id="empty-state" style="text-align: center; padding: 40px 20px; display: none;">
+      <div style="font-size: 48px; color: #cbd5e1; margin-bottom: 16px;">🖥️</div>
+      <h3 style="color: #475569; margin-bottom: 8px;">No Virtual Servers</h3>
+      <p style="color: #64748b; margin-bottom: 20px;">Get started by creating your first virtual server</p>
+      <button class="btn" onclick="location.href='create.html'">
+        Create Your First Server
+      </button>
+    </div>
+  </div>
+  
+  <!-- Activity Log -->
+  <div class="card" id="activity-log" style="display: none;">
+    <h3>Recent Activity</h3>
+    <ul id="activity-list"></ul>
+  </div>
+
+</div>
+
+<script src="js/app.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  // Add refresh button listener
+  document.getElementById('refreshBtn').addEventListener('click', function() {
     loadVMs();
-    setInterval(loadVMs, 7000); // refresh
-  </script>
+  });
+  
+  // Load VMs on page load
+  loadVMs();
+  
+  // Auto-refresh every 10 seconds
+  setInterval(loadVMs, 10000);
+  
+  // Load activity log
+  loadActivityLog();
+});
+
+/**
+ * Load activity log
+ */
+async function loadActivityLog() {
+  try {
+    const response = await fetch('/api/activity-log');
+    if (response.ok) {
+      const activities = await response.json();
+      const activityList = document.getElementById('activity-list');
+      const activityCard = document.getElementById('activity-log');
+      
+      if (activities.length > 0) {
+        activityCard.style.display = 'block';
+        activityList.innerHTML = '';
+        
+        activities.slice(0, 5).forEach(activity => {
+          const li = document.createElement('li');
+          li.innerHTML = `
+            <strong>${activity.vm_name}</strong>
+            <span style="color: #64748b; margin: 0 8px">•</span>
+            ${activity.action}
+            <span style="color: #94a3b8; float: right; font-size: 0.85rem">
+              ${new Date(activity.created_at).toLocaleString()}
+            </span>
+          `;
+          activityList.appendChild(li);
+        });
+      }
+    }
+  } catch (error) {
+    console.error('Error loading activity log:', error);
+  }
+}
+
+// Add CSS animation
+const style = document.createElement('style');
+style.textContent = `
+  @keyframes spin {
+    to { transform: rotate(360deg); }
+  }
+`;
+document.head.appendChild(style);
+</script>
 </body>
 </html>

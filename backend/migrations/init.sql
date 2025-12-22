@@ -28,3 +28,11 @@ CREATE TABLE IF NOT EXISTS vm_users (
   sudo BOOLEAN DEFAULT false,
   created_at TIMESTAMP DEFAULT now()
 );
+
+CREATE TABLE activity_log (
+  id SERIAL PRIMARY KEY,
+  vm_name TEXT,
+  action TEXT,
+  created_at TIMESTAMP DEFAULT NOW()
+);
+

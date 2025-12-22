@@ -1,94 +1,220 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
   <meta charset="utf-8"/>
-  <title>Create Server</title>
-  <link rel="stylesheet" href="css/style.css" />
+  <title>Create Virtual Server | VSM</title>
+  <link rel="stylesheet" href="css/style.css"/>
 </head>
+
 <body>
-  <div class="container">
-    <div class="header">
-      <div class="brand">
-        <div class="logo">VSM</div>
-        <div>
-          <h2 style="margin:0">Create New Server</h2>
-          <div class="small">Fill the form and press Create</div>
-        </div>
-      </div>
-      <div class="actions">
-        <button class="btn" onclick="location.href='index.html'">Back</button>
+<div class="container">
+
+  <!-- HEADER -->
+  <div class="header">
+    <div class="brand">
+      <div class="logo">VSM</div>
+      <div>
+        <h2>Create New Virtual Server</h2>
+        <div class="small">Provision a Linux VM using VirtualBox</div>
       </div>
     </div>
-
-    <div class="card">
-      <form id="create-form" onsubmit="return onSubmit(event)">
-        <div class="form-row">
-          <input id="name" placeholder="Server name (eg. kali, ubuntu)" required />
-          <select id="os_type">
-            <option>Ubuntu</option>
-            <option>Debian</option>
-            <option>CentOS</option>
-          </select>
-        </div>
-
-        <div class="form-row">
-          <input id="cpu" type="number" min="1" max="8" placeholder="CPUs" value="2" required />
-          <input id="ram" type="number" min="512" max="32768" placeholder="RAM (MB)" value="2048" required />
-          <input id="storage" type="number" min="1024" max="200000" placeholder="Storage (MB)" value="20000" required />
-        </div>
-
-        <div class="form-row">
-          <select id="iso_select">
-            <option value="D:\\apps\\Linux ISO\\kali-linux-2025.2-installer-amd64.iso">kali-linux-2025.2-installer-amd64.iso</option>
-            <option value="D:\\apps\\Linux ISO\\ubuntu-24.04.3-desktop-amd64 (1).iso">ubuntu-24.04.3-desktop-amd64 (1).iso</option>
-          </select>
-          <input id="extra_user" placeholder="Create user (format: user:yes for sudo or user:no)" />
-        </div>
-
-        <div style="margin-top:10px">
-          <label class="small">Services to pre-register (won't auto-install unless you implement SSH install):</label><br/>
-          <label><input type="checkbox" name="services" value="nginx" /> Nginx</label>
-          <label><input type="checkbox" name="services" value="mysql" /> MySQL</label>
-          <label><input type="checkbox" name="services" value="docker" /> Docker</label>
-        </div>
-
-        <div style="margin-top:14px">
-          <button class="btn" type="submit">Create Virtual Server</button>
-          <button class="btn ghost" type="button" onclick="location.href='index.html'">Cancel</button>
-        </div>
-      </form>
-      <div id="status" style="margin-top:12px"></div>
+    <div class="actions">
+      <button class="btn ghost" onclick="location.href='index.html'">Back to Dashboard</button>
     </div>
   </div>
 
-  <script src="js/app.js"></script>
-  <script>
-    async function onSubmit(e){
-      e.preventDefault();
-      const name = document.getElementById('name').value.trim();
-      const os_type = document.getElementById('os_type').value;
-      const cpu = parseInt(document.getElementById('cpu').value,10);
-      const ram_mb = parseInt(document.getElementById('ram').value,10);
-      const storage_mb = parseInt(document.getElementById('storage').value,10);
-      const iso_path = document.getElementById('iso_select').value;
-      const services = Array.from(document.querySelectorAll('input[name=services]:checked')).map(n=>n.value);
-      const extra_user = document.getElementById('extra_user').value.trim();
-      const users = extra_user ? [ { username: extra_user.split(':')[0], sudo: extra_user.split(':')[1] === 'yes' } ] : [];
+  <!-- FORM CARD -->
+  <div class="card">
+    <form id="create-form">
 
-      document.getElementById('status').innerText = 'Creating VM... (this can take a minute)';
-      const resp = await fetch('/api/vms', {
-        method: 'POST',
-        headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ name, os_type, cpu, ram_mb, storage_mb, iso_path, services, users })
-      });
-      const data = await resp.json();
-      if (resp.ok) {
-        document.getElementById('status').innerText='Created: ' + data.name;
-        setTimeout(()=> location.href='index.html', 1500);
+      <!-- BASIC INFO -->
+      <div class="form-row">
+        <input id="name" placeholder="Server name (e.g. ubuntu-vm)" required />
+        <select id="os_type" required>
+          <option value="">Select OS Type</option>
+          <option value="Ubuntu">Ubuntu</option>
+          <option value="Debian">Kali (Debian)</option>
+        </select>
+      </div>
+
+      <!-- RESOURCES -->
+      <div class="form-row">
+        <input id="cpu" type="number" min="1" max="8" value="2" placeholder="CPUs" required />
+        <input id="ram" type="number" min="512" value="2048" placeholder="RAM (MB)" required />
+        <input id="storage" type="number" min="1024" value="20000" placeholder="Storage (MB)" required />
+      </div>
+
+      <!-- ISO -->
+      <div class="form-row">
+        <select id="iso_path" required>
+          <option value="">Select ISO File</option>
+          <option value="D:\\apps\\Linux ISO\\ubuntu-24.04.3-desktop-amd64 (1).iso">
+            Ubuntu 24.04 ISO
+          </option>
+          <option value="D:\\apps\\Linux ISO\\kali-linux-2025.2-installer-amd64.iso">
+            Kali Linux ISO
+          </option>
+        </select>
+        <input id="extra_user" placeholder="Optional: user:yes or user:no" />
+      </div>
+
+      <!-- SERVICES -->
+      <div class="services">
+        <div class="small">Pre-installed Services (simulated)</div>
+        <label><input type="checkbox" value="nginx"> Nginx</label>
+        <label><input type="checkbox" value="mysql"> MySQL</label>
+        <label><input type="checkbox" value="docker"> Docker</label>
+      </div>
+
+      <!-- ACTIONS -->
+      <div class="actions-row">
+        <button class="btn" type="submit" id="submit-btn">Create Virtual Server</button>
+        <button class="btn ghost" type="button" onclick="location.href='index.html'">Cancel</button>
+      </div>
+
+      <div id="status" class="status-message"></div>
+    </form>
+  </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const form = document.getElementById("create-form");
+  const submitBtn = document.getElementById("submit-btn");
+  const statusDiv = document.getElementById("status");
+  
+  if (!form) {
+    console.error("Create form not found!");
+    return;
+  }
+
+  form.addEventListener("submit", async e => {
+    e.preventDefault();
+    
+    // Get form values
+    const name = document.getElementById("name").value.trim();
+    const os_type = document.getElementById("os_type").value;
+    const cpu = parseInt(document.getElementById("cpu").value);
+    const ram = parseInt(document.getElementById("ram").value);
+    const storage = parseInt(document.getElementById("storage").value);
+    const iso_path = document.getElementById("iso_path").value;
+    const extra_user = document.getElementById("extra_user").value.trim();
+
+    // Validate required fields
+    if (!name || !os_type || !cpu || !ram || !storage || !iso_path) {
+      showStatus("Please fill in all required fields", "error");
+      return;
+    }
+
+    // Prepare services
+    const services = [...document.querySelectorAll(".services input:checked")]
+      .map(i => i.value);
+
+    // Prepare users
+    let users = [];
+    if (extra_user) {
+      const parts = extra_user.split(":");
+      if (parts.length === 2) {
+        users.push({
+          username: parts[0].trim(),
+          sudo: parts[1].toLowerCase() === "yes"
+        });
       } else {
-        document.getElementById('status').innerText='Error: ' + (data.error || JSON.stringify(data));
+        showStatus("User format should be: username:yes or username:no", "error");
+        return;
       }
     }
-  </script>
+
+    // Prepare payload
+    const payload = {
+      name,
+      os_type,
+      cpu,
+      ram_mb: ram,
+      storage_mb: storage,
+      iso_path,
+      services,
+      users
+    };
+
+    console.log("Sending payload:", payload);
+
+    // Disable submit button and show loading
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Creating...";
+    showStatus("Creating virtual machine...", "info");
+
+    try {
+      const res = await fetch("/api/vms", {
+        method: "POST",
+        headers: { 
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(payload)
+      });
+
+      const data = await res.json();
+      
+      if (res.ok) {
+        showStatus("VM created successfully! Redirecting...", "success");
+        setTimeout(() => {
+          location.href = "index.html";
+        }, 1500);
+      } else {
+        showStatus("Error: " + (data.error || "Unknown error"), "error");
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Create Virtual Server";
+      }
+    } catch (error) {
+      console.error("Network error:", error);
+      showStatus("Network error: " + error.message, "error");
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Create Virtual Server";
+    }
+  });
+
+  // Helper function to show status messages
+  function showStatus(message, type) {
+    statusDiv.textContent = message;
+    statusDiv.className = `status-message status-${type}`;
+  }
+});
+</script>
+
+<style>
+.status-message {
+  margin-top: 16px;
+  padding: 10px;
+  border-radius: 6px;
+  font-weight: 500;
+}
+
+.status-info {
+  background-color: #dbeafe;
+  color: #1e40af;
+  border: 1px solid #93c5fd;
+}
+
+.status-success {
+  background-color: #d1fae5;
+  color: #065f46;
+  border: 1px solid #6ee7b7;
+}
+
+.status-error {
+  background-color: #fee2e2;
+  color: #991b1b;
+  border: 1px solid #fca5a5;
+}
+
+.btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.form-row > *:required {
+  border-left: 3px solid #3b82f6;
+}
+</style>
 </body>
 </html>

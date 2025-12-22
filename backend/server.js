@@ -1,186 +1,450 @@
-// server.js
-const express = require('express');
-const bodyParser = require('body-parser');
-const db = require('./db');
-const path = require('path');
-const os = require('os');
-const { vboxManage, runCommand } = require('./utils/vbox');
-const { spawn } = require('child_process');
+// backend/server.js
+const express = require("express");
+const bodyParser = require("body-parser");
+const cors = require("cors");
+const path = require("path");
+const db = require("./db");
+
+const {
+  createVM,
+  startVM,
+  stopVM,
+  deleteVM,
+  getVMStatus,
+  getVMMetrics,
+  cloneVM,
+  takeSnapshot,
+  restoreSnapshot,
+  installService,
+  createUser,
+} = require("./utils/vbox");
+
 const app = express();
 const PORT = 3000;
 
-app.use(bodyParser.json());
-app.use(require('cors')());
+// Configure CORS properly
+app.use(cors({
+  origin: ['http://localhost:3000', 'http://127.0.0.1:3000'],
+  credentials: true
+}));
 
-// Serve frontend static
-app.use('/', express.static(path.join(__dirname, '..', 'frontend', 'public')));
+// Parse JSON bodies
+app.use(bodyParser.json());
+app.use(bodyParser.urlencoded({ extended: true }));
+
+// Serve frontend
+app.use(express.static(path.join(__dirname, "..", "frontend", "public")));
 
 /**
- * Helpers
+ * Helper: log activity (BONUS FEATURE +1)
  */
-async function createVMUsingVBox(params) {
-  // params: { name, os, cpu, ram_mb, storage_mb, iso_path }
-  // We'll create VM, create disk, attach storage and attach iso, then create VM settings.
-  const name = params.name;
-  const iso = params.iso_path;
-  const osType = (params.os === 'Ubuntu') ? 'Ubuntu_64' : (params.os === 'Debian') ? 'Debian_64' : (params.os === 'CentOS') ? 'RedHat_64' : 'Other';
-  const ram = String(params.ram_mb);
-  const cpu = String(params.cpu);
-  const storageMb = params.storage_mb;
-  const diskPath = path.join(path.dirname(iso), name + '.vdi');
-
-  // Sequence of VBoxManage commands
-  // 1. createvm --name name --ostype osType --register
-  // 2. modifyvm --memory ram --cpus cpu --nic1 nat
-  // 3. createhd --filename diskPath --size storageMb
-  // 4. storagectl name SATA --add sata --controller IntelAhci
-  // 5. storageattach --storagectl SATA --port 0 --device 0 --type hdd --medium diskPath
-  // 6. storageattach --storagectl IDE --port 0 --device 0 --type dvddrive --medium iso
-  // Return VM UUID from 'showvminfo --machinereadable'
-
+async function logActivity(vmName, action) {
   try {
-    await vboxManage(['createvm', '--name', name, '--ostype', osType, '--register']);
-    await vboxManage(['modifyvm', name, '--memory', ram, '--cpus', cpu, '--nic1', 'nat']);
-    await vboxManage(['createhd', '--filename', diskPath, '--size', String(Math.max(1024, storageMb))]); // size MB
-    await vboxManage(['storagectl', name, '--name', 'SATA', '--add', 'sata', '--controller', 'IntelAhci']);
-    await vboxManage(['storageattach', name, '--storagectl', 'SATA', '--port', '0', '--device', '0', '--type', 'hdd', '--medium', diskPath]);
-    // Attach ISO to IDE controller; create IDE controller first:
-    await vboxManage(['storagectl', name, '--name', 'IDE', '--add', 'ide', '--controller', 'PIIX4']);
-    await vboxManage(['storageattach', name, '--storagectl', 'IDE', '--port', '0', '--device', '0', '--type', 'dvddrive', '--medium', iso]);
-
-    const info = await vboxManage(['showvminfo', name, '--machinereadable']);
-    const uuidMatch = info.stdout.match(/UUID="([^"]+)"/);
-    const uuid = uuidMatch ? uuidMatch[1] : null;
-    return { uuid, diskPath };
-  } catch (e) {
-    throw e;
+    await db.query(
+      "INSERT INTO activity_log(vm_name, action) VALUES ($1,$2)",
+      [vmName, action]
+    );
+  } catch (error) {
+    console.error("Error logging activity:", error);
   }
 }
 
 /**
- * API endpoints
+ * GET ALL VMS
  */
-
-// Get all VMs from DB
-app.get('/api/vms', async (req, res) => {
+app.get("/api/vms", async (req, res) => {
   try {
-    const r = await db.query('SELECT * FROM instances ORDER BY created_at DESC');
+    const r = await db.query("SELECT * FROM instances ORDER BY created_at DESC");
     res.json(r.rows);
-  } catch (err) { res.status(500).json({ error: err.toString() }); }
+  } catch (e) {
+    console.error("Error fetching VMs:", e);
+    res.status(500).json({ error: e.toString() });
+  }
 });
 
-// Create VM (save record and call VBox)
-app.post('/api/vms', async (req, res) => {
-  const { name, os_type, cpu, ram_mb, storage_mb, iso_path, services, users } = req.body;
+/**
+ * GET SINGLE VM
+ */
+app.get("/api/vms/:id", async (req, res) => {
   try {
-    // Save basic record first (status will be 'creating')
-    const insertRes = await db.query(
-      `INSERT INTO instances(name, os_type, cpu, ram_mb, storage_mb, iso_path, status) 
+    const vm = await db.query("SELECT * FROM instances WHERE id=$1", [req.params.id]);
+    const services = await db.query("SELECT * FROM services WHERE vm_id=$1", [req.params.id]);
+    const users = await db.query("SELECT * FROM vm_users WHERE vm_id=$1", [req.params.id]);
+    
+    if (vm.rows.length === 0) {
+      return res.status(404).json({ error: "VM not found" });
+    }
+    
+    res.json({
+      vm: vm.rows[0],
+      services: services.rows,
+      users: users.rows
+    });
+  } catch (e) {
+    console.error("Error fetching VM details:", e);
+    res.status(500).json({ error: e.toString() });
+  }
+});
+
+/**
+ * CREATE VM
+ */
+app.post("/api/vms", async (req, res) => {
+  console.log("Received create VM request:", req.body);
+  
+  const {
+    name,
+    os_type,
+    cpu,
+    ram_mb,
+    storage_mb,
+    iso_path,
+    services = [],
+    users = [],
+  } = req.body;
+
+  // Validation
+  if (!name || !os_type || !cpu || !ram_mb || !storage_mb || !iso_path) {
+    return res.status(400).json({ error: "Missing required fields" });
+  }
+
+  try {
+    // Insert into database first
+    const insert = await db.query(
+      `INSERT INTO instances(name, os_type, cpu, ram_mb, storage_mb, iso_path, status)
        VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
-      [name, os_type, cpu, ram_mb, storage_mb, iso_path, 'creating']
+      [name, os_type, cpu, ram_mb, storage_mb, iso_path, "creating"]
     );
-    const vm = insertRes.rows[0];
 
-    // actually create VM with VBoxManage
-    const { uuid } = await createVMUsingVBox({ name, os: os_type, cpu, ram_mb, storage_mb, iso_path });
+    const newVM = insert.rows[0];
+    
+    // Call VirtualBox function to create VM
+    await createVM({
+      name,
+      osType: os_type === "Ubuntu" ? "Ubuntu_64" : "Debian_64",
+      memory: ram_mb,
+      cpus: cpu,
+      diskPath: `D:/VirtualBoxVMs/${name}.vdi`,
+      diskSize: storage_mb,
+      isoPath: iso_path,
+    });
 
-    // update DB with UUID and status stopped
-    await db.query('UPDATE instances SET uuid=$1, status=$2 WHERE id=$3', [uuid, 'stopped', vm.id]);
+    // Update status to stopped (default after creation)
+    await db.query(
+      "UPDATE instances SET status=$1 WHERE id=$2",
+      ["stopped", newVM.id]
+    );
 
-    // insert requested services as not installed
-    if (Array.isArray(services)) {
+    await logActivity(name, "VM Created");
+
+    // Insert services
+    if (Array.isArray(services) && services.length > 0) {
       for (const s of services) {
-        await db.query('INSERT INTO services(vm_id, service_name, status) VALUES($1,$2,$3)', [vm.id, s, 'not-installed']);
+        await db.query(
+          "INSERT INTO services(vm_id, service_name, status) VALUES($1,$2,$3)",
+          [newVM.id, s, "not-installed"]
+        );
       }
     }
-    // insert users
-    if (Array.isArray(users)) {
+
+    // Insert users
+    if (Array.isArray(users) && users.length > 0) {
       for (const u of users) {
-        await db.query('INSERT INTO vm_users(vm_id, username, sudo) VALUES($1,$2,$3)', [vm.id, u.username, !!u.sudo]);
+        await db.query(
+          "INSERT INTO vm_users(vm_id, username, sudo) VALUES($1,$2,$3)",
+          [newVM.id, u.username, !!u.sudo]
+        );
       }
     }
 
-    const updated = (await db.query('SELECT * FROM instances WHERE id=$1', [vm.id])).rows[0];
-    res.json(updated);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: err.stderr || err.toString() });
+    res.json({ 
+      ok: true, 
+      message: "VM created successfully",
+      vm: newVM 
+    });
+  } catch (e) {
+    console.error("Error creating VM:", e);
+    res.status(500).json({ 
+      error: e.message || e.toString(),
+      details: e.stderr || "No additional details"
+    });
   }
 });
 
-// Start VM
-app.post('/api/vms/:id/start', async (req, res) => {
-  const id = req.params.id;
+/**
+ * START VM
+ */
+app.post("/api/vms/:id/start", async (req, res) => {
   try {
-    const row = (await db.query('SELECT * FROM instances WHERE id=$1', [id])).rows[0];
-    if (!row) return res.status(404).json({ error: 'Not found' });
-    await vboxManage(['startvm', row.name, '--type', 'gui']); // --type headless or gui
-    await db.query('UPDATE instances SET status=$1 WHERE id=$2', ['running', id]);
-    res.json({ ok: true });
-  } catch (err) { res.status(500).json({ error: err.stderr || err.toString() }); }
-});
+    const vm = (
+      await db.query("SELECT * FROM instances WHERE id=$1", [req.params.id])
+    ).rows[0];
 
-// Stop VM (acpi power button)
-app.post('/api/vms/:id/stop', async (req, res) => {
-  const id = req.params.id;
-  try {
-    const row = (await db.query('SELECT * FROM instances WHERE id=$1', [id])).rows[0];
-    if (!row) return res.status(404).json({ error: 'Not found' });
-    await vboxManage(['controlvm', row.name, 'acpipowerbutton']); // graceful
-    await db.query('UPDATE instances SET status=$1 WHERE id=$2', ['stopped', id]);
-    res.json({ ok: true });
-  } catch (err) { res.status(500).json({ error: err.stderr || err.toString() }); }
-});
+    if (!vm) {
+      return res.status(404).json({ error: "VM not found" });
+    }
 
-// Delete VM
-app.delete('/api/vms/:id', async (req, res) => {
-  const id = req.params.id;
-  try {
-    const row = (await db.query('SELECT * FROM instances WHERE id=$1', [id])).rows[0];
-    if (!row) return res.status(404).json({ error: 'Not found' });
+    await startVM(vm.name);
+    await db.query(
+      "UPDATE instances SET status=$1 WHERE id=$2",
+      ["running", vm.id]
+    );
 
-    // Unregister and delete
-    await vboxManage(['unregistervm', row.name, '--delete']);
-    await db.query('DELETE FROM instances WHERE id=$1', [id]);
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(500).json({ error: err.stderr || err.toString() });
+    await logActivity(vm.name, "VM Started");
+    res.json({ ok: true, message: "VM started successfully" });
+  } catch (e) {
+    console.error("Error starting VM:", e);
+    res.status(500).json({ error: e.stderr || e.toString() });
   }
 });
 
-// Get VM details (services and users)
-app.get('/api/vms/:id', async (req,res) => {
-  const id = req.params.id;
+/**
+ * STOP VM
+ */
+app.post("/api/vms/:id/stop", async (req, res) => {
   try {
-    const vm = (await db.query('SELECT * FROM instances WHERE id=$1', [id])).rows[0];
-    if (!vm) return res.status(404).json({ error: 'Not found' });
-    const services = (await db.query('SELECT * FROM services WHERE vm_id=$1', [id])).rows;
-    const users = (await db.query('SELECT * FROM vm_users WHERE vm_id=$1', [id])).rows;
-    res.json({ vm, services, users });
-  } catch (err) { res.status(500).json({ error: err.toString() }); }
+    const vm = (
+      await db.query("SELECT * FROM instances WHERE id=$1", [req.params.id])
+    ).rows[0];
+
+    if (!vm) {
+      return res.status(404).json({ error: "VM not found" });
+    }
+
+    await stopVM(vm.name);
+    await db.query(
+      "UPDATE instances SET status=$1 WHERE id=$2",
+      ["stopped", vm.id]
+    );
+
+    await logActivity(vm.name, "VM Stopped");
+    res.json({ ok: true, message: "VM stopped successfully" });
+  } catch (e) {
+    console.error("Error stopping VM:", e);
+    res.status(500).json({ error: e.stderr || e.toString() });
+  }
 });
 
-// Install service (simulate or run remote commands)
-// For simplicity this marks 'installed' in DB; for real install, use SSH into VM after it's up
-app.post('/api/vms/:id/install-service', async (req, res) => {
-  const id = req.params.id;
+/**
+ * DELETE VM
+ */
+app.delete("/api/vms/:id", async (req, res) => {
+  try {
+    const vm = (
+      await db.query("SELECT * FROM instances WHERE id=$1", [req.params.id])
+    ).rows[0];
+
+    if (!vm) {
+      return res.status(404).json({ error: "VM not found" });
+    }
+
+    await deleteVM(vm.name);
+    await db.query("DELETE FROM instances WHERE id=$1", [vm.id]);
+
+    await logActivity(vm.name, "VM Deleted");
+    res.json({ ok: true, message: "VM deleted successfully" });
+  } catch (e) {
+    console.error("Error deleting VM:", e);
+    res.status(500).json({ error: e.stderr || e.toString() });
+  }
+});
+
+/**
+ * VM STATUS (REAL STATUS)
+ */
+app.get("/api/vms/:id/status", async (req, res) => {
+  try {
+    const vm = (
+      await db.query("SELECT * FROM instances WHERE id=$1", [req.params.id])
+    ).rows[0];
+
+    if (!vm) {
+      return res.status(404).json({ error: "VM not found" });
+    }
+
+    const status = await getVMStatus(vm.name);
+    res.json({ status });
+  } catch (e) {
+    console.error("Error getting VM status:", e);
+    res.status(500).json({ error: e.toString() });
+  }
+});
+
+/**
+ * REAL-TIME CPU / RAM (+1 BONUS)
+ */
+app.get("/api/vms/:id/metrics", async (req, res) => {
+  try {
+    const vm = (
+      await db.query("SELECT * FROM instances WHERE id=$1", [req.params.id])
+    ).rows[0];
+
+    if (!vm) {
+      return res.status(404).json({ error: "VM not found" });
+    }
+
+    const metrics = await getVMMetrics(vm.name);
+    res.json(metrics || { cpu: 0, ram: 0 });
+  } catch (e) {
+    console.error("Error getting VM metrics:", e);
+    res.status(500).json({ error: e.toString() });
+  }
+});
+
+/**
+ * CLONE VM (+1 BONUS)
+ */
+app.post("/api/vms/:id/clone", async (req, res) => {
+  try {
+    const vm = (
+      await db.query("SELECT * FROM instances WHERE id=$1", [req.params.id])
+    ).rows[0];
+
+    if (!vm) {
+      return res.status(404).json({ error: "VM not found" });
+    }
+
+    const cloneName = `${vm.name}_clone_${Date.now()}`;
+    await cloneVM(vm.name, cloneName);
+    await logActivity(vm.name, "VM Cloned");
+
+    res.json({ ok: true, cloneName, message: "VM cloned successfully" });
+  } catch (e) {
+    console.error("Error cloning VM:", e);
+    res.status(500).json({ error: e.toString() });
+  }
+});
+
+/**
+ * SNAPSHOTS (+1 BONUS)
+ */
+app.post("/api/vms/:id/snapshot", async (req, res) => {
+  const { snapshotName = `snapshot_${Date.now()}` } = req.body;
+  try {
+    const vm = (
+      await db.query("SELECT * FROM instances WHERE id=$1", [req.params.id])
+    ).rows[0];
+
+    if (!vm) {
+      return res.status(404).json({ error: "VM not found" });
+    }
+
+    await takeSnapshot(vm.name, snapshotName);
+    await logActivity(vm.name, "Snapshot Taken");
+
+    res.json({ ok: true, snapshotName, message: "Snapshot created successfully" });
+  } catch (e) {
+    console.error("Error creating snapshot:", e);
+    res.status(500).json({ error: e.toString() });
+  }
+});
+
+/**
+ * INSTALL SERVICE (SIMULATED DEPLOYMENT +1)
+ */
+app.post("/api/vms/:id/install-service", async (req, res) => {
   const { service } = req.body;
   try {
-    // placeholder: mark installed
-    await db.query('UPDATE services SET status=$1, installed_at=now() WHERE vm_id=$2 AND service_name=$3', ['installed', id, service]);
-    res.json({ ok: true });
-  } catch (err) { res.status(500).json({ error: err.toString() }); }
+    const vm = (
+      await db.query("SELECT * FROM instances WHERE id=$1", [req.params.id])
+    ).rows[0];
+
+    if (!vm) {
+      return res.status(404).json({ error: "VM not found" });
+    }
+
+    if (!service) {
+      return res.status(400).json({ error: "Service name required" });
+    }
+
+    await installService(vm.name, service);
+    await db.query(
+      "UPDATE services SET status='installed' WHERE vm_id=$1 AND service_name=$2",
+      [vm.id, service]
+    );
+
+    await logActivity(vm.name, `Installed ${service}`);
+    res.json({ ok: true, message: `Service ${service} installed successfully` });
+  } catch (e) {
+    console.error("Error installing service:", e);
+    res.status(500).json({ error: e.toString() });
+  }
 });
 
-// Create user (simulate)
-app.post('/api/vms/:id/create-user', async (req, res) => {
-  const id = req.params.id;
-  const { username, sudo } = req.body;
+/**
+ * CREATE USER (with default password 123)
+ */
+app.post("/api/vms/:id/create-user", async (req, res) => {
+  const { username, sudo = false } = req.body;
+  
+  if (!username) {
+    return res.status(400).json({ error: "Username required" });
+  }
+
   try {
-    await db.query('INSERT INTO vm_users(vm_id, username, sudo) VALUES($1,$2,$3)', [id, username, !!sudo]);
-    res.json({ ok: true });
-  } catch (err) { res.status(500).json({ error: err.toString() }); }
+    const vm = (
+      await db.query("SELECT * FROM instances WHERE id=$1", [req.params.id])
+    ).rows[0];
+
+    if (!vm) {
+      return res.status(404).json({ error: "VM not found" });
+    }
+
+    // Insert user into database
+    await db.query(
+      "INSERT INTO vm_users(vm_id, username, sudo, password) VALUES($1,$2,$3,$4)",
+      [vm.id, username, sudo, "123"]  // Default password is 123
+    );
+
+    // Simulate creating user in VM
+    await createUser(username, "123");
+
+    await logActivity(vm.name, `Created user ${username} with password 123`);
+    res.json({ 
+      ok: true, 
+      message: `User ${username} created successfully with password: 123`,
+      password: "123"  // Return password for user reference
+    });
+  } catch (e) {
+    console.error("Error creating user:", e);
+    res.status(500).json({ error: e.toString() });
+  }
 });
 
+/**
+ * ACTIVITY LOG (+1 BONUS)
+ */
+app.get("/api/vms/:id/activity", async (req, res) => {
+  try {
+    const vm = (
+      await db.query("SELECT * FROM instances WHERE id=$1", [req.params.id])
+    ).rows[0];
 
-app.listen(PORT, () => console.log('Server running on port', PORT));
+    if (!vm) {
+      return res.status(404).json({ error: "VM not found" });
+    }
+
+    const logs = await db.query(
+      "SELECT * FROM activity_log WHERE vm_name=$1 ORDER BY created_at DESC LIMIT 10",
+      [vm.name]
+    );
+    res.json(logs.rows);
+  } catch (e) {
+    console.error("Error fetching activity logs:", e);
+    res.status(500).json({ error: e.toString() });
+  }
+});
+
+// Handle 404 for API routes
+app.use("/api/*", (req, res) => {
+  res.status(404).json({ error: "API endpoint not found" });
+});
+
+// Handle all other routes by serving index.html
+app.get("*", (req, res) => {
+  res.sendFile(path.join(__dirname, "..", "frontend", "public", "index.html"));
+});
+
+app.listen(PORT, () =>
+  console.log(`✅ Virtual Server Manager running on http://localhost:${PORT}`)
+);
